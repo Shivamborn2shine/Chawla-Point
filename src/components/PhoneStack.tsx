@@ -83,7 +83,7 @@ export function PhoneStack({ spread, built = 4, lift = null, lit = true, classNa
   return (
     <svg ref={ref} viewBox="-265 -20 560 550" className={`stack ${className ?? ''}`} style={{ '--gap': spread } as CSSProperties} aria-hidden="true">
       <defs><clipPath id="scr"><rect x="7" y="7" width="136" height="286" rx="19" /></clipPath></defs>
-      <g transform="translate(0 298)"><g transform={ISO}><rect x="8" y="8" width={W} height={H} rx="25" fill="#0a4a9e" /></g></g>
+      <g className="shade" transform="translate(0 298)"><g transform={ISO}><rect x="8" y="8" width={W} height={H} rx="25" fill="#0a4a9e" /></g></g>
       {layers.map((layer, i) => {
         const vars = { '--i': i, '--up': (lift === i ? 26 : 0) + (i < built ? 0 : 150) } as CSSProperties;
         return <g key={i} className={`layer ${i < built ? '' : 'away'}`} style={vars}><g className="drift">{layer}</g></g>;

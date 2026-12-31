@@ -7,6 +7,9 @@ import { Link } from '../../router';
 import { Arrow, LangSwitch } from '../../components/bits';
 import { ModuleArt } from '../../components/ModuleArt';
 import { PhoneStack } from '../../components/PhoneStack';
+import { tick } from '../../components/haptic';
+import { copyText } from '../review/copy';
+import { calm } from './Intro';
 import { JOURNEYS } from '../review/journey';
 
 /** Top to bottom, as they appear in the drawing. `i` is the layer's index in PhoneStack. */
@@ -17,19 +20,29 @@ const LAYERS = [
   { i: 0, to: 'custom', name: S.layerCustom },
 ];
 
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Loose parts that fly out when the phone opens: [x, y, turn, kind]. Kept clear of the layer names. */
+const PARTS = [[-238, 96, 40, 'screw'], [-196, 24, -30, 'sim'], [-120, -4, 15, 'screw'], [128, 8, 80, 'chip'], [-226, 420, -20, 'screw'], [-60, 500, 60, 'screw'], [96, 470, 25, 'sim']] as const;
+const Part = ({ kind }: { kind: 'screw' | 'sim' | 'chip' }) =>
+  kind === 'screw' ? <><circle r="8" fill="#dbe7f5" /><path d="M-4 0h8M0-4v8" stroke="#50627a" strokeWidth="2.500" /></>
+  : kind === 'sim' ? <><path d="M-13-17H6l8 8v26h-27z" fill="#fff" /><rect x="-7" y="-4" width="14" height="14" rx="3" fill="#ff6a26" /></>
+  : <><rect x="-13" y="-13" width="26" height="26" rx="4" fill="#0b1c33" /><path d="M-6-6H6V6H-6z" fill="#3b8bec" /></>;
 
-export function Home() {
+export function Home({ ready }: { ready: boolean }) {
   const { t } = useI18n();
   const [lift, setLift] = useState<number | null>(null);
   const [open, setOpen] = useState(calm);
   const art = useRef<HTMLDivElement>(null);
+  const tape = useRef<HTMLDivElement>(null);
   const trays = useRef<HTMLUListElement>(null);
 
   /* The phone lands closed, then springs apart. */
-  useEffect(() => { const id = setTimeout(() => setOpen(true), 420); return () => clearTimeout(id); }, []);
+  useEffect(() => {
+    if (!ready) return;
+    const id = setTimeout(() => setOpen(true), 420);
+    return () => clearTimeout(id);
+  }, [ready]);
 
-  /* Scrolling away puts the phone back together. */
+  /* Scrolling away puts the phone back together and pulls the tape along. */
   useEffect(() => {
     if (calm()) return;
     let frame = 0;
@@ -40,11 +53,20 @@ export function Home() {
       const top = el.offsetTop + el.offsetHeight * 0.55 - innerHeight * 0.5;
       const p = Math.min(1, Math.max(0, (scrollY - Math.max(0, top)) / (el.offsetHeight * 0.6)));
       el.style.setProperty('--closed', p.toFixed(3));
+      tape.current?.style.setProperty('--pull', `${(-scrollY * 0.55).toFixed(1)}px`);
     };
     const onScroll = () => { frame ||= requestAnimationFrame(draw); };
     addEventListener('scroll', onScroll, { passive: true });
     return () => { removeEventListener('scroll', onScroll); cancelAnimationFrame(frame); };
   }, []);
+
+  /* With a mouse, the layers lean towards the pointer, the top one most. */
+  const lean = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType !== 'mouse' || calm()) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    art.current?.style.setProperty('--mx', ((e.clientX - r.left) / r.width - 0.5).toFixed(3));
+    art.current?.style.setProperty('--my', ((e.clientY - r.top) / r.height - 0.5).toFixed(3));
+  };
 
   /* Each tray plays its small scene when it comes into view. */
   useEffect(() => {
@@ -56,7 +78,7 @@ export function Home() {
   }, []);
   return (
     <>
-      <header className="mat hero">
+      <header className="mat hero" onPointerMove={lean}>
         <div className="wrap bar"><span className="mark">DMP</span><LangSwitch /></div>
         <div className="wrap hero-in" id="main">
           <div className="hero-txt">
@@ -65,7 +87,10 @@ export function Home() {
             <Link className="btn big" href="/review">{t(S.writeReview)}<Arrow /></Link>
           </div>
           <div className={`hero-art ${open ? 'open' : ''}`} ref={art}>
-            <div onClick={() => setOpen(!open)}><PhoneStack spread={open ? 92 : 11} lift={lift} /></div>
+            <svg className="parts" viewBox="-265 -20 560 550" aria-hidden="true">
+              {PARTS.map(([x, y, r, kind], i) => <g key={i} style={{ '--x': x, '--y': y, '--r': r, '--n': i } as React.CSSProperties}><g><Part kind={kind} /></g></g>)}
+            </svg>
+            <div onClick={() => { tick(14); setOpen(!open); }}><PhoneStack spread={open ? 92 : 11} lift={lift} /></div>
             <ul className="tags">
               {LAYERS.map((x, n) => (
                 <li key={x.to} style={{ top: `${((75 + n * 92 + 20) / 550) * 100}%` }}>
@@ -77,6 +102,10 @@ export function Home() {
           </div>
         </div>
       </header>
+
+      <div className="ribbon" ref={tape} aria-hidden="true">
+        <p>{Array.from({ length: 5 }, (_, i) => <span key={i}>{LAYERS.map((x) => <b key={x.to}>{t(x.name)}</b>)}</span>)}</p>
+      </div>
 
       <main>
         <section className="wrap pick">
@@ -127,6 +156,11 @@ export function Home() {
 export function Footer() {
   const { t } = useI18n();
   const b = business;
+  const [copied, setCopied] = useState(false);
+  const share = async () => {
+    if (navigator.share) return void navigator.share({ title: b.name, url: location.origin }).catch(() => { /* closed by the person */ });
+    if (await copyText(location.origin)) { setCopied(true); setTimeout(() => setCopied(false), 2500); }
+  };
   return (
     <footer>
       <div className="wrap">
@@ -139,6 +173,7 @@ export function Footer() {
           {b.instagram && <a href={b.instagram} target="_blank" rel="noopener noreferrer">Instagram</a>}
           <Link href="/review">{t(S.writeReview)}</Link>
           <Link href="/privacy">{t(S.privacy)}</Link>
+          <button type="button" onClick={() => void share()}><span role="status">{t(copied ? S.linkCopied : S.share)}</span></button>
         </nav>
         {b.credit && <p className="credit">{t(S.partOf)} {b.credit}</p>}
       </div>

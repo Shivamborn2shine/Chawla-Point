@@ -5,6 +5,7 @@ import { useI18n } from '../../i18n/I18n';
 import { S } from '../../i18n/strings';
 import { Link, withTransition } from '../../router';
 import { Arrow, LangSwitch, Segmented, Tick } from '../../components/bits';
+import { tick } from '../../components/haptic';
 import { PhoneStack } from '../../components/PhoneStack';
 import { copyText } from './copy';
 import { requestDraft } from './draftApi';
@@ -149,7 +150,7 @@ export function Review() {
             <div className="chips">
               {j.options.map((x) => {
                 const on = a.options.includes(x.id);
-                return <button key={x.id} type="button" aria-pressed={on} onClick={() => patch({ options: on ? a.options.filter((i) => i !== x.id) : [...a.options, x.id] })}>{on && <Tick />}{t(x.label)}</button>;
+                return <button key={x.id} type="button" aria-pressed={on} onClick={() => { tick(); patch({ options: on ? a.options.filter((i) => i !== x.id) : [...a.options, x.id] }); }}>{on && <Tick />}{t(x.label)}</button>;
               })}
             </div>
             <label className="field" htmlFor="detail"><span>{t(j.detail)} <i>({t(S.optional)})</i></span>
@@ -174,6 +175,7 @@ export function Review() {
                     <div role="group" aria-label={t(x.label)}>
                       {(['good', 'bad'] as const).map((v) => (
                         <button key={v} type="button" className={v} aria-pressed={a.aspects[x.id] === v} onClick={() => {
+                          tick();
                           const next = { ...a.aspects };
                           if (next[x.id] === v) delete next[x.id]; else next[x.id] = v;
                           patch({ aspects: next });
@@ -238,7 +240,7 @@ function Waiting({ onSelf }: { onSelf: () => void }) {
   useEffect(() => { const id = setTimeout(() => setSlow(true), 6000); return () => clearTimeout(id); }, []);
   return (
     <div className="waiting" aria-busy="true">
-      <div className="glass" aria-hidden="true"><i /><i /><i /><i /></div>
+      <div className="glass" aria-hidden="true"><div><i /><i /><i /><i /></div></div>
       <p className="soft" role="status">{t(slow ? S.slow : S.writing)}</p>
       <button type="button" className="plain-btn" onClick={onSelf}>{t(S.writeSelf)}</button>
     </div>
@@ -283,6 +285,7 @@ function Draft(p: {
   /* copyText does its work before its first await, so the text is on the clipboard before Google opens. */
   const copy = () => void copyText(p.text.trim()).then((ok) => {
     setCopied(ok ? 'yes' : 'failed');
+    if (ok) tick(18);
     if (!ok) box.current?.select();
   });
   const j = journeyById(p.a.journey);

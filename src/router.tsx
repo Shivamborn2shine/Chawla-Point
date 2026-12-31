@@ -16,7 +16,9 @@ const subscribe = (f: () => void) => { subs.add(f); return () => { subs.delete(f
 export function withTransition(change: () => void, way: 'on' | 'back' = 'on') {
   document.documentElement.dataset.way = way;
   if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return change();
-  document.startViewTransition(() => flushSync(change)).finished.catch(() => {});
+  const run = document.startViewTransition(() => flushSync(change));
+  /* A second tap cuts the first transition short. That is fine, and not an error. */
+  for (const p of [run.ready, run.finished]) p.catch(() => {});
 }
 
 export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname.replace(/(.)\/$/, '$1'));

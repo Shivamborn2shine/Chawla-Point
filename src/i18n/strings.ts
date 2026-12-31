@@ -28,6 +28,8 @@ export const S = {
   shopTitle: l('The shop', 'हमारी दुकान', 'Hamari shop'),
   call: l('Call', 'कॉल करें', 'Call karo'),
   directions: l('Directions', 'रास्ता देखें', 'Directions'),
+  share: l('Share', 'शेयर करें', 'Share karo'),
+  linkCopied: l('Link copied', 'लिंक कॉपी हो गया', 'Link copy ho gaya'),
   privacy: l('Privacy', 'प्राइवेसी', 'Privacy'),
   partOf: l('Powered by', 'Powered by', 'Powered by'),
 

@@ -81,6 +81,12 @@ The seven "Coming soon" cards come from `src/config/modules.ts` and have no logi
 
 Suggested order: device list and Find My Fit, then the catalogue (both can start as plain data files), then repair tracking. Repair tracking is the first that needs a database and staff sign-in; the purchase pass, WhatsApp messages (with recorded consent) and loyalty points can then share its customer record.
 
+## Motion
+
+The opening scene (`src/features/home/Intro.tsx`) lasts about two seconds, plays once per visit on the home page, and can be skipped. A QR scan goes to `/review` and never sees it. All other motion is in the Motion part of `src/styles.css`. It switches off for people who have reduced motion turned on. The first paint is a skeleton in `index.html`, shown before any script loads.
+
+If the site moves to another address, update the `og:image` link in `index.html`; it is the picture WhatsApp shows with the link.
+
 ## Folders
 
 ```

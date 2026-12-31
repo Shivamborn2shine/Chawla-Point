@@ -34,6 +34,8 @@ const queue = [];
 const test = (name, fn, opt = {}) => { if (name.includes(process.argv[2] ?? '')) queue.push(() => run(name, fn, opt)); };
 async function run(name, fn, opt) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-IN', extraHTTPHeaders: { 'x-forwarded-for': `10.1.0.${++ip}` }, ...opt });
+  /* Every test but those about motion starts as a returning visitor, past the opening scene. */
+  if (!/^(motion|opening)/.test(name)) await ctx.addInitScript(() => sessionStorage.setItem('dmp-intro', '1'));
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -221,10 +223,24 @@ test('coming soon modules, home links, unknown page', async (p) => {
   await p.getByText('This page does not exist').waitFor();
 });
 
+test('opening scene: skippable, once per visit, never on the review page', async (p) => {
+  await p.goto(`${PLAIN}/review`);
+  must(!(await p.locator('.intro').count()), 'it delays a QR scan');
+  await p.goto(PLAIN);
+  await p.locator('.intro').getByRole('button', { name: 'Skip' }).click();
+  await p.locator('.intro').waitFor({ state: 'detached' });
+  await p.getByRole('link', { name: 'Repairs' }).click();
+  await p.getByRole('heading', { name: 'What needed fixing?' }).waitFor();
+  await p.goto(PLAIN);
+  must(!(await p.locator('.intro').count()), 'it plays twice');
+});
+
 test('motion: the phone opens, and reduced motion shows everything at once', async (p, ctx) => {
   const gap = () => p.evaluate(() => { const y = (i) => document.querySelectorAll('.hero-art .layer')[i].getBoundingClientRect().top; return y(0) - y(3); });
   await p.goto(PLAIN);
-  await p.waitForTimeout(1600);
+  await p.locator('.intro').waitFor();
+  await p.locator('.intro').waitFor({ state: 'detached' });
+  await p.waitForTimeout(1800);
   const opened = await gap();
   await p.mouse.wheel(0, 900); await p.waitForTimeout(1200);
   must((await gap()) < opened * 0.5, 'scrolling did not close the phone');
