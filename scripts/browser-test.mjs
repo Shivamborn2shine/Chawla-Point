@@ -1,0 +1,260 @@
+/**
+ * Walks the built site in real Chrome: npm run test:browser
+ * Builds the site twice into qa/ (with and without a Google link) and uses a stand-in for the AI provider.
+ * Add part of a test name to run only those: npm run test:browser -- layout
+ * Set CHROME_PATH if Chrome is not at /usr/bin/google-chrome.
+ */
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+import axe from '@axe-core/playwright';
+import { mockAi } from './mock-ai.mjs';
+
+const AxeBuilder = axe.default ?? axe;
+const LINK = 'https://g.page/r/TEST/review';
+const vite = 'node_modules/vite/bin/vite.js';
+mkdirSync('qa', { recursive: true });
+const env = { ...process.env, GROQ_API_KEY: 'test', AI_BASE_URL: 'http://127.0.0.1:4399', AI_MODEL: 'mock' };
+execFileSync('node', [vite, 'build', '--outDir', 'qa/plain'], { env: { ...env, VITE_GOOGLE_REVIEW_URL: '' }, stdio: 'ignore' });
+execFileSync('node', [vite, 'build', '--outDir', 'qa/linked'], { env: { ...env, VITE_GOOGLE_REVIEW_URL: LINK }, stdio: 'ignore' });
+
+/* Tests run side by side, so a failing or slow AI gets its own server instead of a shared switch. */
+const ai = mockAi(4399), aiFail = mockAi(4398, 'fail'), aiSlow = mockAi(4397, 'slow');
+const at = (port) => ({ ...env, AI_BASE_URL: `http://127.0.0.1:${port}` });
+const kids = [['qa/plain', 4401, env], ['qa/linked', 4402, env], ['qa/plain', 4403, { ...env, GROQ_API_KEY: '' }], ['qa/plain', 4404, at(4398)], ['qa/plain', 4405, at(4397)]]
+  .map(([dir, port, e]) => spawn('node', [vite, 'preview', '--outDir', dir, '--port', String(port), '--strictPort', '--bypass-lock'], { env: e, stdio: 'ignore' }));
+const [PLAIN, LINKED, NOKEY, FAIL, SLOW] = [4401, 4402, 4403, 4404, 4405].map((p) => `http://localhost:${p}`);
+for (const u of [PLAIN, LINKED, NOKEY, FAIL, SLOW]) for (let i = 0; i < 50; i++) { try { await fetch(u); break; } catch { await new Promise((r) => setTimeout(r, 200)); } }
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome' });
+let passed = 0;
+const failed = [];
+let ip = 0;
+const queue = [];
+const test = (name, fn, opt = {}) => { if (name.includes(process.argv[2] ?? '')) queue.push(() => run(name, fn, opt)); };
+async function run(name, fn, opt) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-IN', extraHTTPHeaders: { 'x-forwarded-for': `10.1.0.${++ip}` }, ...opt });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && !/status of (5|429)/.test(m.text())) errors.push(m.text()); });
+  try {
+    await fn(page, ctx);
+    if (errors.length) throw new Error(`console: ${errors.join(' | ')}`);
+    passed++;
+    console.log('ok   ', name);
+  } catch (e) {
+    failed.push(name);
+    console.log('FAIL ', name, '\n      ', String(e.message).split('\n').slice(0, 4).join('\n       '));
+    await page.screenshot({ path: `qa/fail-${failed.length}.png` });
+  }
+  await ctx.close();
+}
+const must = (c, m) => { if (!c) throw new Error(m); };
+const btn = (p, name) => p.getByRole('button', { name, exact: true });
+const draft = (p) => p.getByLabel('Your review');
+const noSideScroll = async (p, w) => must(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scroll ${w}`);
+const toDraft = async (p, base = PLAIN, id = 'repair') => {
+  await p.goto(`${base}/review?for=${id}`);
+  await btn(p, 'Skip').click();
+  await btn(p, 'Mixed').click();
+  await btn(p, 'Yes').click();
+  await btn(p, 'Next').click();
+  await btn(p, 'Write my draft').click();
+};
+
+const kinds = [
+  ['Bought a phone', 'Smartphone', 'Was it the phone you wanted?', 'Setup and billing'],
+  ['Bought an accessory', 'Screen guard', 'Does it fit or work as it should?', 'Product quality'],
+  ['Customized my phone', 'Printed cover', 'Did it match what you asked for?', 'Print and finish'],
+  ['Got a repair', 'Battery', 'Is it working properly now?', 'Repair work'],
+  ['Asked about something', 'Customization', 'Did you get the answer you needed?', 'Price information'],
+  ['Just visited', 'Looking around', 'Did you find what you came for?', 'Cleanliness'],
+];
+for (const [i, [label, option, outcome, aspect]] of kinds.entries()) {
+  test(`journey: ${label}`, async (p) => {
+    await p.goto(`${PLAIN}/review`);
+    await btn(p, label).click();
+    await btn(p, option).click();
+    await btn(p, 'Next').click();
+    await p.getByRole('heading', { name: outcome }).waitFor();
+    for (const [n, k] of kinds.entries()) if (n !== i) must(!(await p.getByRole('heading', { name: k[2] }).count()), 'another journey is showing');
+    await btn(p, ['Good', 'Mixed', 'Not good'][i % 3]).first().click();
+    await p.getByRole('group', { name: aspect }).getByRole('button', { name: 'Could be better' }).click();
+    await btn(p, 'Next').click();
+    await btn(p, 'Write my draft').click();
+    await draft(p).waitFor();
+    const text = await draft(p).inputValue();
+    must(/could be better/.test(text), `criticism missing: ${text}`);
+    must((i % 3 === 2) === /overall was not good/.test(text), `overall wrong: ${text}`);
+  });
+}
+
+test('empty answers ask for a detail, with no AI call', async (p) => {
+  let calls = 0;
+  p.on('request', (r) => { if (r.url().endsWith('/api/review')) calls++; });
+  await p.goto(`${PLAIN}/review?for=visit`);
+  await btn(p, 'Skip').click(); await btn(p, 'Skip').click();
+  await btn(p, 'Write my draft').click();
+  await p.getByRole('alert').getByText('One small detail is missing').waitFor();
+  must(calls === 0, 'the AI was called');
+  await p.locator('#note').fill('Staff showed me three covers');
+  must(!(await p.getByRole('alert').count()), 'the warning stayed');
+  await btn(p, 'Write my draft').click();
+  await draft(p).waitFor();
+});
+
+test('languages, length, regenerate, undo, edit', async (p) => {
+  await toDraft(p);
+  const first = await draft(p).inputValue();
+  await btn(p, 'Try another version').click(); await draft(p).waitFor();
+  must((await draft(p).inputValue()) !== first, 'same draft again');
+  await btn(p, 'Bring back the last one').click();
+  must((await draft(p).inputValue()) === first, 'undo lost the draft');
+  await btn(p, 'हिन्दी').last().click(); await draft(p).waitFor();
+  must(/[\u0900-\u097F]/.test(await draft(p).inputValue()), 'not Hindi');
+  await btn(p, 'Hinglish').last().click(); await draft(p).waitFor();
+  must(/^Yeh/.test(await draft(p).inputValue()), 'not Hinglish');
+  await btn(p, 'Short').click(); await draft(p).waitFor();
+  await draft(p).fill('My own words now');
+  await p.reload();
+  must((await draft(p).inputValue()) === 'My own words now', 'refresh lost the edit');
+});
+
+test('copy really copies the edited text', async (p) => {
+  await toDraft(p);
+  await draft(p).fill('Edited: screen fixed, a bit slow.');
+  await btn(p, 'Copy review').click();
+  await btn(p, 'Copied').waitFor();
+  must((await p.evaluate(() => navigator.clipboard.readText())) === 'Edited: screen fixed, a bit slow.', 'clipboard differs');
+  await draft(p).fill('Changed again');
+  await btn(p, 'Copy review').waitFor();
+}, { permissions: ['clipboard-read', 'clipboard-write'] });
+
+test('blocked clipboard is reported, not hidden', async (p) => {
+  await p.addInitScript(() => { document.execCommand = () => false; Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) } }); });
+  await toDraft(p);
+  await btn(p, 'Copy review').click();
+  await p.getByText('Your browser blocked copying').waitFor();
+  must(!(await btn(p, 'Copied').count()), 'claimed success');
+});
+
+test('Google link opens for good and bad reviews alike', async (p, ctx) => {
+  await ctx.route('https://g.page/**', (r) => r.fulfill({ body: 'google' }));
+  for (const mood of ['Good', 'Not good']) {
+    await p.goto(`${LINKED}/review?for=phone`);
+    must((await p.getByRole('link', { name: 'Write directly on Google' }).getAttribute('href')) === LINK, 'direct link missing');
+    await btn(p, 'Skip').click();
+    await btn(p, mood).first().click(); await btn(p, 'Yes').click();
+    await btn(p, 'Next').click(); await btn(p, 'Write my draft').click();
+    const [tab] = await Promise.all([ctx.waitForEvent('page'), p.getByRole('link', { name: 'Copy and open Google' }).click()]);
+    must(tab.url() === LINK, tab.url());
+    must((await p.evaluate(() => navigator.clipboard.readText())).startsWith('Test draft'), 'not copied before opening');
+    await tab.close();
+    await p.evaluate(() => sessionStorage.clear());
+  }
+}, { permissions: ['clipboard-read', 'clipboard-write'] });
+
+test('no Google link: says so, offers no fake link', async (p) => {
+  await p.goto(`${PLAIN}/review`);
+  await btn(p, 'Write directly on Google').click();
+  await p.getByText('Google link not added yet').waitFor();
+  await toDraft(p);
+  await p.getByText('Google link not added yet').waitFor();
+  must(!(await p.locator('a[href*="google"], a[href*="g.page"]').count()), 'found a Google link');
+});
+
+test('AI failure keeps the customer’s words and recovers', async (p) => {
+  await p.goto(`${FAIL}/review?for=repair`);
+  await btn(p, 'Skip').click(); await btn(p, 'Skip').click();
+  await p.locator('#note').fill('Battery changed, phone still heats up');
+  await btn(p, 'Write my draft').click();
+  await p.getByRole('alert').getByText('The assistant did not answer').waitFor();
+  must((await draft(p).inputValue()) === 'Battery changed, phone still heats up', 'words lost');
+  await p.getByRole('heading', { name: 'Write your review' }).waitFor();
+  aiFail.state.mode = 'ok';
+  await btn(p, 'Try the assistant again').click();
+  await p.getByRole('heading', { name: 'Check it, change it' }).waitFor();
+  must(!(await p.getByRole('alert').count()), 'the error stayed');
+});
+
+test('AI not set up: writing by hand still works', async (p) => {
+  await toDraft(p, NOKEY);
+  await p.getByText('The writing assistant is not available right now').waitFor();
+  must(await btn(p, 'Copy review').isDisabled(), 'copy enabled with no text');
+  await draft(p).fill('Written by hand');
+  must(await btn(p, 'Copy review').isEnabled(), 'copy still disabled');
+});
+
+test('slow AI: explains, and lets the customer leave', async (p) => {
+  await toDraft(p, SLOW);
+  await p.getByText('Taking longer than usual').waitFor({ timeout: 7000 });
+  await btn(p, 'Write it myself').click();
+  await draft(p).waitFor();
+  await draft(p).fill('Mine');
+  await p.waitForTimeout(2000);
+  must((await draft(p).inputValue()) === 'Mine', 'a late draft replaced the customer’s text');
+});
+
+test('phone Back button walks back with answers kept', async (p) => {
+  await p.goto(`${PLAIN}/review`);
+  await btn(p, 'Got a repair').click();
+  await btn(p, 'Screen').click(); await btn(p, 'Next').click();
+  await p.getByRole('heading', { name: 'How did it go?' }).waitFor();
+  await p.goBack();
+  await p.getByRole('heading', { name: 'What needed fixing?' }).waitFor();
+  must((await btn(p, 'Screen').getAttribute('aria-pressed')) === 'true', 'answer lost');
+  await btn(p, 'Back').click();
+  await p.getByRole('heading', { name: 'What did you come in for?' }).waitFor();
+});
+
+test('coming soon modules, home links, unknown page', async (p) => {
+  await p.goto(PLAIN);
+  must((await p.getByText('Coming soon', { exact: true }).count()) === 7, 'not seven');
+  must(!(await p.locator('.trays a, .trays button').count()), 'a coming soon module is clickable');
+  for (const h of await p.locator('a[href^="/"]').evaluateAll((a) => [...new Set(a.map((x) => x.getAttribute('href')))])) {
+    await p.goto(PLAIN + h);
+    must(!(await p.getByText('This page does not exist').count()), `dead link ${h}`);
+  }
+  await p.goto(`${PLAIN}/nope`);
+  await p.getByText('This page does not exist').waitFor();
+});
+
+/* Layout: smallest Android, common Android, iPhone, tablet, laptop. Every screen, in all three languages at the narrowest. */
+for (const [name, width, height] of [['android-s', 320, 640], ['android', 360, 800], ['iphone', 393, 852], ['tablet', 820, 1180], ['desktop', 1440, 900]]) {
+  test(`layout and accessibility: ${name}`, async (p) => {
+    const check = async (screen) => {
+      await p.waitForTimeout(450);
+      await noSideScroll(p, `${screen} ${width}`);
+      const small = await p.locator('button:visible, a.btn:visible').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.textContent));
+      must(!small.length, `small targets on ${screen}: ${small}`);
+      const { violations } = await new AxeBuilder({ page: p }).analyze();
+      must(!violations.length, `${screen}: ${violations.map((v) => `${v.id} ${v.nodes[0].target}`).join('; ')}`);
+      await p.screenshot({ path: `qa/${name}-${screen}.png`, fullPage: true });
+    };
+    for (const [short, code] of width === 320 ? [['English', 'en'], ['Hinglish', 'hl'], ['हिन्दी', 'hi']] : [['English', 'en']]) {
+      await p.goto(PLAIN);
+      await p.locator('.langs').getByRole('button', { name: short }).click();
+      await check(`home-${code}`);
+      await p.goto(`${LINKED}/review`);
+      await p.evaluate(() => sessionStorage.clear());
+      await p.goto(`${LINKED}/review`);
+      await p.locator('.langs').getByRole('button', { name: short }).click();
+      await check(`pick-${code}`);
+      await p.locator('.rows button').nth(3).click(); await check(`what-${code}`);
+      await p.locator('.actions .btn').click();
+      await p.locator('.seg button').first().click(); await p.locator('.aspects .bad').nth(2).click(); await check(`how-${code}`);
+      await p.locator('.actions .btn').click(); await check(`words-${code}`);
+      await p.locator('.actions .btn').click(); await p.locator('#review').waitFor(); await check(`draft-${code}`);
+    }
+  }, { viewport: { width, height }, hasTouch: width < 900 });
+}
+
+const worker = async () => { for (let next; (next = queue.shift());) await next(); };
+await Promise.all([worker(), worker(), worker()]);
+await browser.close();
+kids.forEach((k) => k.kill());
+for (const x of [ai, aiFail, aiSlow]) x.close();
+console.log(`\n${passed} passed, ${failed.length} failed`);
+process.exit(failed.length ? 1 : 0);
