@@ -221,11 +221,27 @@ test('coming soon modules, home links, unknown page', async (p) => {
   await p.getByText('This page does not exist').waitFor();
 });
 
+test('motion: the phone opens, and reduced motion shows everything at once', async (p, ctx) => {
+  const gap = () => p.evaluate(() => { const y = (i) => document.querySelectorAll('.hero-art .layer')[i].getBoundingClientRect().top; return y(0) - y(3); });
+  await p.goto(PLAIN);
+  await p.waitForTimeout(1600);
+  const opened = await gap();
+  await p.mouse.wheel(0, 900); await p.waitForTimeout(1200);
+  must((await gap()) < opened * 0.5, 'scrolling did not close the phone');
+  const calm = await ctx.newPage();
+  await calm.emulateMedia({ reducedMotion: 'reduce' });
+  await calm.goto(PLAIN);
+  must(!(await calm.evaluate(() => document.getAnimations().length)), 'something still moves');
+  must(await calm.evaluate(() => [...document.querySelectorAll('.tray, .tags li, .layer')].every((e) => getComputedStyle(e).opacity === '1')), 'something is hidden');
+});
+
 /* Layout: smallest Android, common Android, iPhone, tablet, laptop. Every screen, in all three languages at the narrowest. */
 for (const [name, width, height] of [['android-s', 320, 640], ['android', 360, 800], ['iphone', 393, 852], ['tablet', 820, 1180], ['desktop', 1440, 900]]) {
   test(`layout and accessibility: ${name}`, async (p) => {
     const check = async (screen) => {
-      await p.waitForTimeout(450);
+      if (screen.startsWith('home')) for (const tray of await p.locator('.tray').all()) await tray.scrollIntoViewIfNeeded();
+      await p.waitForTimeout(1300);
+      await p.evaluate(() => scrollTo(0, 0));
       await noSideScroll(p, `${screen} ${width}`);
       const small = await p.locator('button:visible, a.btn:visible').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 44).map((e) => e.textContent));
       must(!small.length, `small targets on ${screen}: ${small}`);

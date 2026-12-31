@@ -3,7 +3,7 @@
  * Bottom to top: printed cover (customization), board (repairs), display (phones), screen guard (accessories).
  * On the home page it floats open. In the review it closes up one layer at a time as the customer answers.
  */
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode, Ref } from 'react';
 
 const W = 150, H = 300;
 const ISO = 'matrix(.866 .5 -.866 .5 0 0)';
@@ -62,6 +62,7 @@ const Display = ({ lit }: { lit: boolean }) => (
         <path d="M0 252q46-30 84-10t66-14v72H0z" fill="#1268d2" />
       </g>
       <path d="M96 0h60L64 300H4z" fill="#fff" opacity=".14" />
+      <path className="sheen" d="M0-60h170v44L0 60z" fill="#fff" />
     </g>
     <circle cx="75" cy="19" r="5" fill="#0b1c33" />
   </Slab>
@@ -75,18 +76,17 @@ const Guard = () => (
   </g>
 );
 
-type Props = { spread: number; built?: number; lift?: number | null; lit?: boolean; className?: string };
+type Props = { spread: number; built?: number; lift?: number | null; lit?: boolean; className?: string; ref?: Ref<SVGSVGElement> };
 
-export function PhoneStack({ spread, built = 4, lift = null, lit = true, className }: Props) {
+export function PhoneStack({ spread, built = 4, lift = null, lit = true, className, ref }: Props) {
   const layers = [<Cover key="c" />, <Board key="b" />, <Display key="d" lit={lit} />, <Guard key="g" />];
   return (
-    <svg viewBox="-265 -20 560 550" className={`stack ${className ?? ''}`} aria-hidden="true">
+    <svg ref={ref} viewBox="-265 -20 560 550" className={`stack ${className ?? ''}`} style={{ '--gap': spread } as CSSProperties} aria-hidden="true">
       <defs><clipPath id="scr"><rect x="7" y="7" width="136" height="286" rx="19" /></clipPath></defs>
       <g transform="translate(0 298)"><g transform={ISO}><rect x="8" y="8" width={W} height={H} rx="25" fill="#0a4a9e" /></g></g>
       {layers.map((layer, i) => {
-        const shown = i < built;
-        const y = 276 - i * spread - (lift === i ? 16 : 0) - (shown ? 0 : 90);
-        return <g key={i} className="layer" style={{ transform: `translateY(${y}px)`, opacity: shown ? 1 : 0 }}>{layer}</g>;
+        const vars = { '--i': i, '--up': (lift === i ? 26 : 0) + (i < built ? 0 : 150) } as CSSProperties;
+        return <g key={i} className={`layer ${i < built ? '' : 'away'}`} style={vars}><g className="drift">{layer}</g></g>;
       })}
     </svg>
   );

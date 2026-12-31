@@ -42,6 +42,8 @@ export function Review() {
   const job = useRef<AbortController | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
+  const at = useRef<Step>(first.step);
+  useEffect(() => { at.current = step; }, [step]);
   const j = journeyById(a.journey);
 
   useEffect(() => {
@@ -53,10 +55,11 @@ export function Review() {
     history.replaceState({ step: first.step }, '');
     const onPop = (e: PopStateEvent) => {
       const s = (e.state as { step?: Step } | null)?.step;
+      const from = STEPS.indexOf(at.current);
       if (location.pathname !== '/review' || !s) return;
       stopJob();
       moved.current = true;
-      withTransition(() => setStep(s));
+      withTransition(() => setStep(s), STEPS.indexOf(s) < from ? 'back' : 'on');
     };
     window.addEventListener('popstate', onPop);
     return () => { window.removeEventListener('popstate', onPop); job.current?.abort(); };
@@ -73,7 +76,7 @@ export function Review() {
   const show = useCallback((s: Step) => {
     moved.current = true;
     history.pushState({ step: s }, '', '/review');
-    withTransition(() => setStep(s));
+    withTransition(() => setStep(s), STEPS.indexOf(s) < STEPS.indexOf(at.current) ? 'back' : 'on');
   }, []);
   const back = () => { stopJob(); show(STEPS[Math.max(0, STEPS.indexOf(step) - 1)]); };
   const patch = (p: Partial<Answers>) => { setA((x) => ({ ...x, ...p })); setNeedMore(false); };
@@ -126,7 +129,7 @@ export function Review() {
             <p className="count">{t(S.step).replace('{n}', String(n + 1))}</p>
             <h1 ref={title} tabIndex={-1} id="main">{heading[step]}</h1>
           </div>
-          <PhoneStack spread={n === 4 ? 11 : 34} built={Math.min(4, n + 1)} lit={n === 4 && !busy} className={busy ? 'working' : ''} />
+          <PhoneStack spread={n === 4 ? 11 : 34} built={Math.min(4, n + 1)} lit={n === 4 && !busy} className={busy ? 'working' : n === 4 ? 'done' : ''} />
         </div>
       </header>
 
@@ -295,7 +298,7 @@ function Draft(p: {
   return (
     <>
       {err && <div className="note warn" role="alert"><p>{t(err)}</p></div>}
-      <div className="glass">
+      <div className={`glass ${p.assisted ? 'fresh' : ''}`}>
         <label className="sr" htmlFor="review">{t(S.draftLabel)}</label>
         <textarea id="review" ref={box} rows={5} lang={LANGS.find((x) => x.id === p.lang)!.html} value={p.text} maxLength={3000} aria-describedby={p.assisted ? 'draft-hint' : undefined} onChange={(e) => p.setText(e.target.value)} />
       </div>

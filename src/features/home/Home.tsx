@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { business } from '../../config/business';
 import { modules } from '../../config/modules';
 import { useI18n } from '../../i18n/I18n';
@@ -17,21 +17,55 @@ const LAYERS = [
   { i: 0, to: 'custom', name: S.layerCustom },
 ];
 
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 export function Home() {
   const { t } = useI18n();
   const [lift, setLift] = useState<number | null>(null);
+  const [open, setOpen] = useState(calm);
+  const art = useRef<HTMLDivElement>(null);
+  const trays = useRef<HTMLUListElement>(null);
+
+  /* The phone lands closed, then springs apart. */
+  useEffect(() => { const id = setTimeout(() => setOpen(true), 420); return () => clearTimeout(id); }, []);
+
+  /* Scrolling away puts the phone back together. */
+  useEffect(() => {
+    if (calm()) return;
+    let frame = 0;
+    const draw = () => {
+      frame = 0;
+      const el = art.current;
+      if (!el) return;
+      const top = el.offsetTop + el.offsetHeight * 0.55 - innerHeight * 0.5;
+      const p = Math.min(1, Math.max(0, (scrollY - Math.max(0, top)) / (el.offsetHeight * 0.6)));
+      el.style.setProperty('--closed', p.toFixed(3));
+    };
+    const onScroll = () => { frame ||= requestAnimationFrame(draw); };
+    addEventListener('scroll', onScroll, { passive: true });
+    return () => { removeEventListener('scroll', onScroll); cancelAnimationFrame(frame); };
+  }, []);
+
+  /* Each tray plays its small scene when it comes into view. */
+  useEffect(() => {
+    const io = new IntersectionObserver((all) => {
+      for (const x of all) if (x.isIntersecting) { x.target.classList.add('in'); io.unobserve(x.target); }
+    }, { threshold: 0.25 });
+    for (const li of trays.current?.children ?? []) io.observe(li);
+    return () => io.disconnect();
+  }, []);
   return (
     <>
       <header className="mat hero">
         <div className="wrap bar"><span className="mark">DMP</span><LangSwitch /></div>
         <div className="wrap hero-in" id="main">
           <div className="hero-txt">
-            <h1 lang="en">{business.name}</h1>
+            <h1 lang="en" aria-label={business.name}>{business.name.split(' ').map((w, i) => <span key={w} aria-hidden="true" style={{ animationDelay: `${i * 90}ms` }}>{w} </span>)}</h1>
             <p>{t(S.heroSub)}</p>
             <Link className="btn big" href="/review">{t(S.writeReview)}<Arrow /></Link>
           </div>
-          <div className="hero-art">
-            <PhoneStack spread={92} lift={lift} />
+          <div className={`hero-art ${open ? 'open' : ''}`} ref={art}>
+            <div onClick={() => setOpen(!open)}><PhoneStack spread={open ? 92 : 11} lift={lift} /></div>
             <ul className="tags">
               {LAYERS.map((x, n) => (
                 <li key={x.to} style={{ top: `${((75 + n * 92 + 20) / 550) * 100}%` }}>
@@ -74,7 +108,7 @@ export function Home() {
           <div className="wrap">
             <h2>{t(S.soonTitle)}</h2>
             <p className="lead">{t(S.soonSub)}</p>
-            <ul className="trays">
+            <ul className="trays" ref={trays}>
               {modules.map((m) => (
                 <li key={m.id} className={`tray t-${m.id}`}>
                   <ModuleArt art={m.art} />
