@@ -5,6 +5,7 @@ import { parseRequest, toFacts } from '../server/facts';
 import { userPrompt } from '../server/prompt';
 import { validGoogleUrl } from '../src/config/business';
 import { JOURNEYS, emptyAnswers, enoughDetail, type Answers } from '../src/features/review/journey';
+import { compose } from '../src/features/review/compose';
 import { S, PRIVACY } from '../src/i18n/strings';
 import { modules } from '../src/config/modules';
 
@@ -41,6 +42,9 @@ describe('journeys', () => {
   it('asks for more only when there is nothing to write about', () => {
     expect(enoughDetail(emptyAnswers('visit'))).toBe(false);
     expect(enoughDetail({ ...emptyAnswers('visit'), overall: 'good' })).toBe(false);
+    expect(enoughDetail({ ...emptyAnswers('visit'), options: ['other'] })).toBe(false);
+    expect(enoughDetail({ ...emptyAnswers('visit'), options: ['browse'] })).toBe(true);
+    expect(enoughDetail({ ...emptyAnswers('repair'), detail: 'Redmi' })).toBe(true);
     expect(enoughDetail({ ...emptyAnswers('visit'), overall: 'good', note: 'ok' })).toBe(true);
     expect(enoughDetail({ ...emptyAnswers('visit'), note: '... !!! ???' })).toBe(false);
     expect(enoughDetail({ ...emptyAnswers('visit'), note: 'स्टाफ़ ने अच्छे से बताया' })).toBe(true);
@@ -64,6 +68,35 @@ describe('facts', () => {
   it('sends the chosen facts, language and last draft to the model', () => {
     const p = userPrompt({ answers: repair, lang: 'hl', length: 'short', previous: 'Old one' }, []);
     for (const x of ['Hinglish', 'the screen', 'quality of the repair work', 'time taken could be better', 'Took 2 days', 'Old one']) expect(p).toContain(x);
+  });
+});
+
+describe('built-in writer', () => {
+  const langs = ['en', 'hi', 'hl'] as const;
+  const opinion = /good|well|not |mixed|अच्छ|मिला|achh|recommend|best|great|quick|cheap|friendly/i;
+  it('fills every visit type, language, length and wording, with no leftover blanks and no opinion the customer did not give', () => {
+    for (const j of JOURNEYS) for (const lang of langs) for (const length of ['short', 'medium', 'long'] as const) for (let turn = 0; turn < 12; turn++) {
+      for (const options of [j.options.map((x) => x.id), ['other'], ...j.options.map((x) => [x.id])]) {
+        const d = compose({ ...emptyAnswers(j.id), options, detail: 'Zed 9' }, lang, length, turn);
+        expect(d).not.toMatch(/[{}]|undefined|\s{2}|\(\)|[.।]{2}/);
+        expect(d).not.toMatch(opinion);
+        expect(d).toContain('(Zed 9)');
+        expect(d).toContain('Doon Mobile Point');
+        if (lang === 'hl') expect(d).not.toMatch(/[\u0900-\u097F]/);
+      }
+    }
+  });
+  it('rewords on each press and changes with length', () => {
+    const a = { ...emptyAnswers('repair'), options: ['battery'] };
+    for (const lang of langs) expect(new Set([0, 1, 2, 3].map((n) => compose(a, lang, 'medium', n))).size).toBe(4);
+    expect(compose(a, 'en', 'long', 0).length).toBeGreaterThan(compose(a, 'en', 'short', 0).length);
+  });
+  it('keeps the customer’s words, and never drops a bad or mixed experience', () => {
+    for (const length of ['short', 'medium', 'long'] as const) for (let n = 0; n < 6; n++) {
+      const d = compose({ ...emptyAnswers('repair'), options: ['screen'], overall: 'bad', note: 'took 5 days' }, 'en', length, n);
+      expect(d).toContain('Took 5 days.');
+      expect(d).toMatch(/not good|not a good|not go well/);
+    }
   });
 });
 

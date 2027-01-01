@@ -12,7 +12,7 @@ const PATHS = {
   star: 'M12 3l2.700 5.800 6.300.800-4.700 4.300 1.300 6.300L12 17l-5.600 3.200 1.300-6.300L3 9.600l6.300-.800z',
   soon: 'M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM12 7.500V12l3 2',
   up: 'M7 11v9H4v-9zM7 11l4-8a2.500 2.500 0 0 1 2.500 2.500V9H19a2 2 0 0 1 2 2.300l-1.200 7a2 2 0 0 1-2 1.700H7',
-  down: 'M7 13V4H4v9zM7 13l4 8a2.500 2.500 0 0 0 2.500-2.500V15H19a2 2 0 0 0 2-2.300l-1.200-7a2 2 0 0 0-2-1.700H7',
+  again: 'M20 11a8 8 0 1 0-2.300 6M20 4v7h-7',
   close: 'M6 6l12 12M18 6L6 18',
   call: 'M5 3h4l2 5-2.500 2a12 12 0 0 0 5.500 5.500l2-2.500 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 3 5a2 2 0 0 1 2-2z',
   pin: 'M12 21s7-6 7-11.500A7 7 0 0 0 5 9.500C5 15 12 21 12 21zM12 7.500a2 2 0 1 1 0 4 2 2 0 0 1 0-4z',
@@ -23,10 +23,3 @@ const PATHS = {
 export type IconName = keyof typeof PATHS | JourneyId;
 export const Icon = ({ name }: { name: IconName }) => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d={PATHS[name]} /></svg>;
 
-/** Three faces of equal size, weight and colour, so no answer is made to look like the right one. */
-const MOUTH: Record<string, string> = { good: 'M17 29q7 8 14 0', mixed: 'M17 31h14', bad: 'M17 33q7-8 14 0' };
-export const Face = ({ mood }: { mood: string }) => (
-  <svg className="face" viewBox="0 0 48 48" aria-hidden="true">
-    <circle cx="24" cy="24" r="21" /><g className="eyes"><circle cx="17" cy="19" r="2.800" /><circle cx="31" cy="19" r="2.800" /></g><path d={MOUTH[mood]} />
-  </svg>
-);

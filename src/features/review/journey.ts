@@ -2,6 +2,8 @@
  * The review journeys. Each visit type has its own subcategories, one outcome question and its own feedback points,
  * so nobody is asked something that does not apply to them. To change the options, edit this file only.
  *
+ * `outcome`, `aspects` and `prompt` are not asked at present: the shop wanted a shorter review. The writer still understands them.
+ *
  * `fact` is the plain-English statement handed to the AI. It must say exactly what the option says and nothing more.
  */
 import { l, type Text } from '../../i18n/lang.js';
@@ -244,6 +246,7 @@ const words = (s: string) => s.trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u
 /** Is there enough here to write a review without making anything up? Shared by the browser and the server. */
 export function enoughDetail(a: Answers): boolean {
   if (words(a.note) >= 4) return true;
+  if (words(a.detail) || a.options.some((x) => x !== 'other')) return true;
   const points = Object.keys(a.aspects).length + (a.outcome ? 1 : 0) + (a.overall ? 1 : 0) + (words(a.note) ? 1 : 0);
   return points >= 2;
 }

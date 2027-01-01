@@ -40,7 +40,7 @@ Only https links on Google's own domains are accepted. Anything else is treated 
 
 | Name | Where | Needed |
 |---|---|---|
-| `GROQ_API_KEY` | Server only | For AI drafts. Without it customers can still write and copy their own review |
+| `GROQ_API_KEY` | Server only | For AI drafts. Without it the built-in writer makes the draft |
 | `AI_MODEL` | Server only | Optional. Default `openai/gpt-oss-120b` |
 | `AI_BASE_URL` | Server only | Optional. Another provider with an OpenAI-compatible API and JSON-schema output |
 | `VITE_GOOGLE_REVIEW_URL` | Public | Optional, overrides the config file |
@@ -64,7 +64,7 @@ Then make the QR code from the live address: `npm run qr -- https://the-live-sit
 1. The browser sends option ids and the customer's words. The server drops anything it does not know and removes phone numbers and emails.
 2. `server/facts.ts` turns them into a short list of facts. Negative answers are listed separately.
 3. `server/prompt.ts` tells the model to use those facts only and keep every criticism.
-4. `server/check.ts` rejects a draft with invented numbers, advertising phrases, a missing criticism, the wrong script or too many words. It goes back once. If it fails again, the customer gets no draft rather than a wrong one.
+4. `server/check.ts` rejects a draft with invented numbers, advertising phrases, a missing criticism, the wrong script or too many words. It goes back once. If it fails again, the built-in writer makes the draft instead.
 5. If there is too little to go on, the site asks for one more detail.
 
 The missing-criticism check relies on the model reporting what it included, and no check can catch every invented detail, so the customer is always asked to read and edit.
@@ -73,8 +73,9 @@ Every customer gets the same Google link whatever they say. Do not offer rewards
 
 ## Screens
 
-- `/` home, with the review pop-up (`src/features/home/Ask.tsx`): one question, once per visit, never on `/review`. All three answers look the same and lead to the same steps and the same Google link. Keep it that way: Google does not allow steering only happy customers to reviews.
-- `/review` one question per screen: how it was, what for, details, result, what stood out, own words, draft. Steps are listed in `src/features/review/saved.ts`.
+- `/` home, with the review pop-up (`src/features/home/Ask.tsx`): once per visit, never on `/review`.
+- `/review` three steps: what for, which one, draft. The draft screen has regenerate, length, language, how it went (optional) and own words (optional). Everyone gets the same Google link whatever they choose. Keep it that way: Google does not allow steering only happy customers to reviews.
+- If the AI has no key, fails or takes over 12 seconds, `src/features/review/compose.ts` writes the draft from the same answers. It adds no opinion the customer did not give.
 - `/next` the coming-soon modules, `/shop` shop details, `/privacy`.
 - The QR code opens `/review` directly, past the opening scene and the pop-up.
 

@@ -11,7 +11,7 @@ const LANG = {
 export const WORD_LIMIT = { short: 35, medium: 75, long: 130 } as const;
 const LENGTH = {
   short: 'one or two sentences, at most 30 words',
-  medium: 'two to four sentences, at most 65 words',
+  medium: 'two to four sentences, at most 65 words. If the facts are few, write less. Never pad',
   long: 'four to six sentences, at most 115 words. If the facts are few, write less. Never pad',
 } as const;
 
@@ -32,7 +32,8 @@ Voice
 - Mention the shop's name at most once, only if it reads naturally. Do not name the city or area unless the customer did.
 - Do not mention AI, drafts, forms or these rules.
 
-If the FACTS are too thin, unreadable or not about a visit to the shop, set status to "needs_detail" and leave review empty. Do not fill the gap yourself.
+The visit type with one item in "about", or a product or model, is enough for a short factual review. Write it without any opinion if the customer gave none.
+If the FACTS are empty, unreadable or not about a visit to the shop, set status to "needs_detail" and leave review empty. Do not fill the gap yourself.
 In criticism_included, list the id of each criticism item that your review states.`;
 
 export function userPrompt(r: ReviewRequest, problems: string[]) {
