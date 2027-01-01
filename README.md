@@ -31,7 +31,7 @@ Colours are the variables at the top of `src/styles.css`. Wording is in `src/i18
 
 1. Open the shop's Google Business Profile and find the option to ask for or get more reviews.
 2. Copy the link. It looks like `https://g.page/r/.../review`.
-3. Paste it into `googleReviewUrl`, or set `VITE_GOOGLE_REVIEW_URL` in the hosting dashboard.
+3. The shop's link is already in `googleReviewUrl`, built from its Place ID. To change it, edit it there or set `VITE_GOOGLE_REVIEW_URL` in the hosting dashboard (leave that unset otherwise: an empty value hides the link).
 4. Redeploy. The value is built into the pages, so it does not change until then.
 
 Only https links on Google's own domains are accepted. Anything else is treated as empty.

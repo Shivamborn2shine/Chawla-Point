@@ -3,7 +3,7 @@ import { GET, POST } from '../api/review';
 import { clean, problemsWith } from '../server/check';
 import { parseRequest, toFacts } from '../server/facts';
 import { userPrompt } from '../server/prompt';
-import { validGoogleUrl } from '../src/config/business';
+import { business, googleUrl, validGoogleUrl } from '../src/config/business';
 import { JOURNEYS, emptyAnswers, enoughDetail, type Answers } from '../src/features/review/journey';
 import { compose } from '../src/features/review/compose';
 import { S, PRIVACY } from '../src/i18n/strings';
@@ -168,6 +168,8 @@ describe('POST /api/review', () => {
 });
 
 it('accepts only real Google links', () => {
+  expect(googleUrl).toContain('writereview?placeid=');
+  expect(new URL(business.mapsUrl).searchParams.get('query_place_id')).toBe(new URL(googleUrl).searchParams.get('placeid'));
   expect(validGoogleUrl('https://g.page/r/abc/review')).toBe('https://g.page/r/abc/review');
   for (const bad of ['', 'http://g.page/r/x', 'https://g.page.evil.com/r', 'https://evil.com/?google.com', 'javascript:alert(1)']) expect(validGoogleUrl(bad)).toBe('');
 });

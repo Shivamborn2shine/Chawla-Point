@@ -8,15 +8,15 @@ export const business = {
   name: 'Doon Mobile Point',
 
   /**
-   * The official Google review link, from Google Business Profile > "Ask for reviews".
-   * Usually https://g.page/r/.../review or https://search.google.com/local/writereview?placeid=...
+   * The official Google review link, built from the Place ID of the shop's listing.
+   * VITE_GOOGLE_REVIEW_URL overrides it. Set that to an empty string to show the "not added yet" state.
    */
-  googleReviewUrl: env.VITE_GOOGLE_REVIEW_URL || '',
+  googleReviewUrl: env.VITE_GOOGLE_REVIEW_URL ?? 'https://search.google.com/local/writereview?placeid=ChIJ8110zWApCTkRDhat5JCUAK4',
 
   phone: '', // e.g. '+91 98xxx xxxxx'
   whatsapp: '', // digits with country code, e.g. '9198xxxxxxxx'
-  address: '',
-  mapsUrl: '',
+  address: 'Chawla Chowk, Cement Rd, near DBS PG College, Karanpur, Dehradun, Uttarakhand 248001',
+  mapsUrl: 'https://www.google.com/maps/search/?api=1&query=Doon%20Mobile%20Point&query_place_id=ChIJ8110zWApCTkRDhat5JCUAK4',
   hours: '',
   instagram: '', // full URL
 
