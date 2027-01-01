@@ -7,25 +7,18 @@ import { Link, withTransition } from '../../router';
 import { Arrow, LangSwitch, Segmented, Tick } from '../../components/bits';
 import { tick } from '../../components/haptic';
 import { PhoneStack } from '../../components/PhoneStack';
+import { Face, Icon } from '../../components/icons';
+import { Sheet } from '../../components/Sheet';
 import { copyText } from './copy';
+import { STEPS, restore, save, type Step } from './saved';
 import { requestDraft } from './draftApi';
 import { JOURNEYS, MAX, OVERALL, emptyAnswers, enoughDetail, journeyById, type Answers, type Length } from './journey';
 
-const STEPS = ['pick', 'what', 'how', 'words', 'draft'] as const;
-type Step = (typeof STEPS)[number];
 type Problem = 'setup' | 'busy' | 'draft' | 'net';
-type Saved = { step: Step; answers: Answers; lang: Lang; length: Length; text: string; assisted: boolean };
 
-const KEY = 'dmp-review';
-function restore(uiLang: Lang): Saved {
-  const asked = journeyById(new URLSearchParams(location.search).get('for'));
-  const fresh: Saved = { step: asked ? 'what' : 'pick', answers: emptyAnswers(asked?.id), lang: uiLang, length: 'medium', text: '', assisted: false };
-  try {
-    const s = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Saved | null;
-    if (!s || !journeyById(s.answers?.journey) || (asked && asked.id !== s.answers.journey)) return fresh;
-    return { ...fresh, ...s, answers: { ...emptyAnswers(), ...s.answers } };
-  } catch { return fresh; }
-}
+/** How much of the phone is rebuilt at each step. */
+const BUILT = [1, 1, 2, 3, 3, 4, 4];
+const ACK: Record<string, typeof S.ackGood> = { good: S.ackGood, mixed: S.ackMixed, bad: S.ackBad };
 
 export function Review() {
   const { t, lang: uiLang, setLang: setUiLang } = useI18n();
@@ -48,7 +41,7 @@ export function Review() {
   const j = journeyById(a.journey);
 
   useEffect(() => {
-    try { sessionStorage.setItem(KEY, JSON.stringify({ step, answers: a, lang, length, text, assisted } satisfies Saved)); } catch { /* storage blocked */ }
+    save({ step, answers: a, lang, length, text, assisted });
   }, [step, a, lang, length, text, assisted]);
 
   /* The phone's own Back button walks back through the steps. */
@@ -72,6 +65,17 @@ export function Review() {
     scrollTo(0, 0);
     title.current?.focus({ preventScroll: true });
   }, [step]);
+
+  /* One-tap questions show the choice for a moment, then move on by themselves. */
+  const hop = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(hop.current), [step]);
+  const choose = (p: Partial<Answers>, to: Step) => {
+    tick(12);
+    patch(p);
+    clearTimeout(hop.current);
+    hop.current = window.setTimeout(() => show(to), 260);
+  };
+  const [ack, setAck] = useState<Step | null>(first.step === 'pick' ? 'pick' : null);
 
   const stopJob = () => { job.current?.abort(); job.current = null; setBusy(false); };
   const show = useCallback((s: Step) => {
@@ -108,13 +112,14 @@ export function Review() {
   }
 
   const writeSelf = () => { stopJob(); setProblem(null); setAssisted(false); if (!text.trim()) setText(a.note); if (step !== 'draft') show('draft'); };
-  const reset = () => { stopJob(); setA(emptyAnswers()); setText(''); setOlder([]); setProblem(null); setAssisted(false); setNeedMore(false); show('pick'); };
+  const reset = () => { stopJob(); setA(emptyAnswers()); setText(''); setOlder([]); setProblem(null); setAssisted(false); setNeedMore(false); setAck(null); show('mood'); };
 
   const n = STEPS.indexOf(step);
   const heading: Record<Step, string> = {
-    pick: t(S.pickTitle), what: j ? t(j.ask) : '', how: t(S.howTitle), words: t(S.wordsTitle),
+    mood: t(S.moodTitle), pick: t(S.pickTitle), what: j ? t(j.ask) : '', outcome: j ? t(j.outcome.ask) : '', points: t(S.aspects), words: j ? t(j.prompt) : '',
     draft: busy ? t(S.writing) : t(assisted ? S.draftTitle : S.ownTitle),
   };
+  const nextBtn = (done: boolean, to: Step) => <Actions><button type="button" className={`btn big ${done ? '' : 'ghost'}`} onClick={() => show(to)}>{t(done ? S.next : S.skipStep)}<Arrow /></button></Actions>;
 
   return (
     <div className="review">
@@ -122,26 +127,46 @@ export function Review() {
         <div className="bar">
           {n > 0
             ? <button type="button" className="round" onClick={back} aria-label={t(S.back)}><Arrow back /></button>
-            : <Link className="mark" href="/" aria-label={`DMP, ${t(S.home)}`}>DMP</Link>}
+            : <Link className="round" href="/" aria-label={t(S.close)}><Icon name="close" /></Link>}
           <LangSwitchFor onPick={(l) => { setUiLang(l); if (step !== 'draft') setLang(l); }} />
         </div>
+        <div className="progress" aria-hidden="true">{STEPS.map((x, i) => <i key={x} className={i <= n ? 'on' : undefined} />)}</div>
         <div className="side-in">
           <div>
-            <p className="count">{t(S.step).replace('{n}', String(n + 1))}</p>
+            <p className="count">{t(S.step).replace('{n}', String(n + 1)).replace('{m}', String(STEPS.length))}</p>
             <h1 ref={title} tabIndex={-1} id="main">{heading[step]}</h1>
           </div>
-          <PhoneStack spread={n === 4 ? 11 : 34} built={Math.min(4, n + 1)} lit={n === 4 && !busy} className={busy ? 'working' : n === 4 ? 'done' : ''} />
+          <PhoneStack spread={n === 6 ? 11 : 34} built={BUILT[n]} lit={n === 6 && !busy} className={busy ? 'working' : n === 6 ? 'done' : ''} />
         </div>
       </header>
 
       <main className="sheet">
+        {ack === step && a.overall && <p className="ack" role="status">{t(ACK[a.overall])}</p>}
+
+        {step === 'mood' && (
+          <>
+            <ul className="moods">
+              {OVERALL.map((x) => <li key={x.id}><button type="button" aria-pressed={a.overall === x.id} onClick={() => { const to = a.journey ? 'what' : 'pick'; setAck(to); choose({ overall: x.id }, to); }}><Face mood={x.id} />{t(x.label)}</button></li>)}
+            </ul>
+            <p className="soft">{t(S.askBody)}</p>
+            <GoogleDirect />
+            {nextBtn(!!a.overall, a.journey ? 'what' : 'pick')}
+          </>
+        )}
+
         {step === 'pick' && (
-          <ul className="rows">
-            {JOURNEYS.map((x) => (
-              <li key={x.id}><button type="button" aria-pressed={a.journey === x.id}
-                onClick={() => { if (a.journey !== x.id) { setA({ ...emptyAnswers(x.id), note: a.note }); setText(''); setOlder([]); } show('what'); }}>{t(x.label)}<Arrow /></button></li>
-            ))}
-          </ul>
+          <>
+            <ul className="tiles">
+              {JOURNEYS.map((x) => (
+                <li key={x.id}><button type="button" aria-pressed={a.journey === x.id}
+                  onClick={() => {
+                    if (a.journey !== x.id) { setText(''); setOlder([]); }
+                    choose(a.journey === x.id ? {} : { ...emptyAnswers(x.id), overall: a.overall, note: a.note }, 'what');
+                  }}><Icon name={x.id} /><span>{t(x.label)}</span></button></li>
+              ))}
+            </ul>
+            <GoogleDirect />
+          </>
         )}
 
         {step === 'what' && j && (
@@ -155,56 +180,59 @@ export function Review() {
             </div>
             <label className="field" htmlFor="detail"><span>{t(j.detail)} <i>({t(S.optional)})</i></span>
               <input id="detail" value={a.detail} maxLength={MAX.detail} autoComplete="off" onChange={(e) => patch({ detail: e.target.value })} /></label>
-            <Actions><button type="button" className={`btn big ${a.options.length || a.detail.trim() ? '' : 'ghost'}`} onClick={() => show('how')}>{t(a.options.length || a.detail.trim() ? S.next : S.skipStep)}<Arrow /></button></Actions>
+            <GoogleDirect />
+            {nextBtn(!!(a.options.length || a.detail.trim()), 'outcome')}
           </>
         )}
 
-        {step === 'how' && j && (
+        {step === 'outcome' && j && (
           <>
-            <Group title={t(S.overall)}>
-              <Segmented label={t(S.overall)} value={a.overall} options={OVERALL.map((x) => ({ id: x.id, label: t(x.label) }))} onChange={(v) => patch({ overall: a.overall === v ? null : v })} />
-            </Group>
-            <Group title={t(j.outcome.ask)}>
-              <Segmented label={t(j.outcome.ask)} value={a.outcome} options={j.outcome.options.map((x) => ({ id: x.id, label: t(x.label) }))} onChange={(v) => patch({ outcome: a.outcome === v ? null : v })} />
-            </Group>
-            <Group title={t(S.aspects)}>
-              <ul className="aspects">
-                {j.aspects.map((x) => (
-                  <li key={x.id}>
-                    <span>{t(x.label)}</span>
-                    <div role="group" aria-label={t(x.label)}>
-                      {(['good', 'bad'] as const).map((v) => (
-                        <button key={v} type="button" className={v} aria-pressed={a.aspects[x.id] === v} onClick={() => {
-                          tick();
-                          const next = { ...a.aspects };
-                          if (next[x.id] === v) delete next[x.id]; else next[x.id] = v;
-                          patch({ aspects: next });
-                        }}>{t(v === 'good' ? S.good : S.better)}</button>
-                      ))}
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </Group>
-            <Actions><button type="button" className={`btn big ${a.overall || a.outcome || Object.keys(a.aspects).length ? '' : 'ghost'}`} onClick={() => show('words')}>{t(a.overall || a.outcome || Object.keys(a.aspects).length ? S.next : S.skipStep)}<Arrow /></button></Actions>
+            <ul className="answers">
+              {j.outcome.options.map((x) => <li key={x.id}><button type="button" aria-pressed={a.outcome === x.id} onClick={() => choose({ outcome: x.id }, 'points')}>{t(x.label)}<Tick /></button></li>)}
+            </ul>
+            <GoogleDirect />
+            {nextBtn(!!a.outcome, 'points')}
+          </>
+        )}
+
+        {step === 'points' && j && (
+          <>
+            <p className="soft">{t(S.aspectsHint)}</p>
+            <ul className="aspects">
+              <li className="heads" aria-hidden="true"><span /><div><b>{t(S.good)}</b><b>{t(S.better)}</b></div></li>
+              {j.aspects.map((x) => (
+                <li key={x.id}>
+                  <span>{t(x.label)}</span>
+                  <div role="group" aria-label={t(x.label)}>
+                    {(['good', 'bad'] as const).map((v) => (
+                      <button key={v} type="button" className={v} aria-label={t(v === 'good' ? S.good : S.better)} aria-pressed={a.aspects[x.id] === v} onClick={() => {
+                        tick();
+                        const next = { ...a.aspects };
+                        if (next[x.id] === v) delete next[x.id]; else next[x.id] = v;
+                        patch({ aspects: next });
+                      }}><Icon name={v === 'good' ? 'up' : 'down'} /></button>
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <GoogleDirect />
+            {nextBtn(Object.keys(a.aspects).length > 0, 'words')}
           </>
         )}
 
         {step === 'words' && j && (
           <>
             {needMore && <div className="note warn" role="alert"><b>{t(S.needTitle)}</b><p>{t(S.needBody)}</p></div>}
-            <label className="field" htmlFor="note"><span>{t(j.prompt)}</span>
+            <label className="field" htmlFor="note"><span>{t(S.wordsTitle)} {enoughDetail({ ...a, note: '' }) && <i>({t(S.optional)})</i>}</span>
               <textarea id="note" rows={4} value={a.note} maxLength={MAX.note} aria-describedby="note-hint" onChange={(e) => patch({ note: e.target.value })} /></label>
             <p className="soft" id="note-hint">{t(S.wordsHint)}</p>
-            <div className="prefs">
-              <Group title={t(S.reviewIn)}><Segmented label={t(S.reviewIn)} value={lang} options={LANGS.map((x) => ({ id: x.id, label: x.label, lang: x.html }))} onChange={setLang} /></Group>
-              <Group title={t(S.length)}><Segmented label={t(S.length)} value={length} options={(['short', 'medium', 'long'] as const).map((x) => ({ id: x, label: t(S[x]) }))} onChange={setLength} /></Group>
-            </div>
+            <p className="soft small">{t(S.aiNote)} <Link href="/privacy">{t(S.privacy)}</Link></p>
+            <GoogleDirect />
             <Actions>
               <button type="button" className="btn big" onClick={() => void write({ fresh: true })}>{t(S.makeDraft)}<Arrow /></button>
               <button type="button" className="plain-btn" onClick={writeSelf}>{t(S.writeSelf)}</button>
             </Actions>
-            <p className="soft small">{t(S.aiNote)} <Link href="/privacy">{t(S.privacy)}</Link></p>
           </>
         )}
 
@@ -215,10 +243,8 @@ export function Review() {
               onAgain={() => void write()}
               onLang={(l) => { if (l !== lang) { setLang(l); if (assisted) void write({ lang: l }); } }}
               onLength={(x) => { if (x !== length) { setLength(x); if (assisted) void write({ length: x }); } }}
-              onEdit={() => show('how')} onReset={reset} />
+              onEdit={() => show('what')} onReset={reset} />
         )}
-
-        {step !== 'draft' && <GoogleDirect />}
       </main>
     </div>
   );
@@ -271,6 +297,7 @@ function Draft(p: {
   const { t } = useI18n();
   const box = useRef<HTMLTextAreaElement>(null);
   const [copied, setCopied] = useState<'no' | 'yes' | 'failed'>('no');
+  const [then, setThen] = useState(false);
   const has = p.text.trim().length > 0;
 
   useEffect(() => { setCopied('no'); }, [p.text]);
@@ -282,10 +309,9 @@ function Draft(p: {
     el.style.height = `${el.scrollHeight}px`;
   }, [p.text]);
 
-  /* copyText does its work before its first await, so the text is on the clipboard before Google opens. */
   const copy = () => void copyText(p.text.trim()).then((ok) => {
     setCopied(ok ? 'yes' : 'failed');
-    if (ok) tick(18);
+    if (ok) { tick(18); setThen(!!googleUrl); }
     if (!ok) box.current?.select();
   });
   const j = journeyById(p.a.journey);
@@ -307,20 +333,9 @@ function Draft(p: {
       </div>
       {p.assisted && <p className="soft" id="draft-hint">{t(S.draftHint)}</p>}
 
-      <Actions>
-        {googleUrl
-          ? <>
-              <a className="btn big" href={googleUrl} target="_blank" rel="noopener noreferrer" onClick={() => { if (has) copy(); }}>{t(has ? S.copyOpen : S.openGoogle)}<Arrow /></a>
-              <button type="button" className="btn ghost" disabled={!has} onClick={copy}>{copied === 'yes' && <Tick />}{t(copied === 'yes' ? S.copied : S.copy)}</button>
-            </>
-          : <button type="button" className="btn big" disabled={!has} onClick={copy}>{copied === 'yes' && <Tick />}{t(copied === 'yes' ? S.copied : S.copy)}</button>}
-      </Actions>
       <p className="sr" role="status">{copied === 'yes' ? t(S.copied) : ''}</p>
       {copied === 'failed' && <div className="note warn" role="alert"><p>{t(S.copyFail)}</p></div>}
-
-      {googleUrl
-        ? <Group title={t(S.thenTitle)}><ol className="then"><li>{t(S.then1)}</li><li>{t(S.then2)}</li><li>{t(S.then3)}</li></ol></Group>
-        : <NoLink />}
+      {!googleUrl && <NoLink />}
 
       <div className="tools">
         <div className="tool-row">
@@ -333,9 +348,21 @@ function Draft(p: {
             <Group title={t(S.length)}><Segmented label={t(S.length)} value={p.length} options={(['short', 'medium', 'long'] as const).map((x) => ({ id: x, label: t(S[x]) }))} onChange={p.onLength} /></Group>
           </div>
         )}
-        {points.length > 0 && <Group title={t(S.points)}><ul className="points">{points.map((x) => <li key={x}>{x}</li>)}</ul></Group>}
+        {points.length > 0 && <details open={!!p.problem}><summary>{t(S.points)}</summary><ul className="points">{points.map((x) => <li key={x}>{x}</li>)}</ul>
+          {!p.assisted && <button type="button" className="btn ghost" onClick={() => { p.setText([p.text.trim(), ...points].filter(Boolean).join('\n')); box.current?.focus(); }}>{t(S.usePoints)}</button>}</details>}
         <div className="tool-row"><button type="button" className="plain-btn" onClick={p.onEdit}>{t(S.edit)}</button><button type="button" className="plain-btn" onClick={p.onReset}>{t(S.startOver)}</button></div>
       </div>
+      {googleUrl && <GoogleDirect />}
+      <Actions>
+        <button type="button" className="btn big" disabled={!has} onClick={copy}>{copied === 'yes' && <Tick />}{t(copied === 'yes' ? S.copied : googleUrl ? S.copyNext : S.copy)}</button>
+      </Actions>
+
+      {then && (
+        <Sheet title={t(S.copiedTitle)} onClose={() => setThen(false)}>
+          <ol className="then"><li>{t(S.then1)}</li><li>{t(S.then2)}</li><li>{t(S.then3)}</li></ol>
+          <a className="btn big" href={googleUrl} target="_blank" rel="noopener noreferrer" onClick={() => setThen(false)}>{t(S.openGoogle)}<Arrow /></a>
+        </Sheet>
+      )}
     </>
   );
 }

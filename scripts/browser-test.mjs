@@ -36,6 +36,8 @@ async function run(name, fn, opt) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'en-IN', extraHTTPHeaders: { 'x-forwarded-for': `10.1.0.${++ip}` }, ...opt });
   /* Every test but those about motion starts as a returning visitor, past the opening scene. */
   if (!/^(motion|opening)/.test(name)) await ctx.addInitScript(() => sessionStorage.setItem('dmp-intro', '1'));
+  /* And past the pop-up, except where it is the subject. */
+  if (!/^pop-up/.test(name)) await ctx.addInitScript(() => sessionStorage.setItem('dmp-ask', '1'));
   const page = await ctx.newPage();
   page.setDefaultTimeout(8000);
   const errors = [];
@@ -57,14 +59,17 @@ const must = (c, m) => { if (!c) throw new Error(m); };
 const btn = (p, name) => p.getByRole('button', { name, exact: true });
 const draft = (p) => p.getByLabel('Your review');
 const noSideScroll = async (p, w) => must(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `sideways scroll ${w}`);
-const toDraft = async (p, base = PLAIN, id = 'repair') => {
+const head = (p, name) => p.getByRole('heading', { level: 1, name }).waitFor();
+/** One tap on each step, from the first question to the draft. */
+const toDraft = async (p, base = PLAIN, id = 'repair', mood = 'Mixed') => {
   await p.goto(`${base}/review?for=${id}`);
-  await btn(p, 'Skip').click();
-  await btn(p, 'Mixed').click();
-  await btn(p, 'Yes').click();
-  await btn(p, 'Next').click();
+  await btn(p, mood).click();
+  await p.locator('.chips').waitFor(); await btn(p, 'Skip').click();
+  await p.locator('.answers').waitFor(); await btn(p, 'Yes').click();
+  await p.locator('.aspects').waitFor(); await btn(p, 'Skip').click();
   await btn(p, 'Write my draft').click();
 };
+const skipTo = async (p, last) => { for (const sel of ['.moods', '.chips', '.answers', '.aspects']) { await p.locator(`.sheet ${sel}`).waitFor(); await btn(p, 'Skip').click(); } await p.locator(last).waitFor(); };
 
 const kinds = [
   ['Bought a phone', 'Smartphone', 'Was it the phone you wanted?', 'Setup and billing'],
@@ -77,12 +82,12 @@ const kinds = [
 for (const [i, [label, option, outcome, aspect]] of kinds.entries()) {
   test(`journey: ${label}`, async (p) => {
     await p.goto(`${PLAIN}/review`);
+    await btn(p, ['Good', 'Mixed', 'Not good'][i % 3]).click();
     await btn(p, label).click();
     await btn(p, option).click();
     await btn(p, 'Next').click();
-    await p.getByRole('heading', { name: outcome }).waitFor();
-    for (const [n, k] of kinds.entries()) if (n !== i) must(!(await p.getByRole('heading', { name: k[2] }).count()), 'another journey is showing');
-    await btn(p, ['Good', 'Mixed', 'Not good'][i % 3]).first().click();
+    await head(p, outcome);
+    await btn(p, 'Yes').click();
     await p.getByRole('group', { name: aspect }).getByRole('button', { name: 'Could be better' }).click();
     await btn(p, 'Next').click();
     await btn(p, 'Write my draft').click();
@@ -97,7 +102,7 @@ test('empty answers ask for a detail, with no AI call', async (p) => {
   let calls = 0;
   p.on('request', (r) => { if (r.url().endsWith('/api/review')) calls++; });
   await p.goto(`${PLAIN}/review?for=visit`);
-  await btn(p, 'Skip').click(); await btn(p, 'Skip').click();
+  await skipTo(p, '#note');
   await btn(p, 'Write my draft').click();
   await p.getByRole('alert').getByText('One small detail is missing').waitFor();
   must(calls === 0, 'the AI was called');
@@ -145,14 +150,14 @@ test('blocked clipboard is reported, not hidden', async (p) => {
 test('Google link opens for good and bad reviews alike', async (p, ctx) => {
   await ctx.route('https://g.page/**', (r) => r.fulfill({ body: 'google' }));
   for (const mood of ['Good', 'Not good']) {
-    await p.goto(`${LINKED}/review?for=phone`);
+    await p.goto(`${LINKED}/review`);
     must((await p.getByRole('link', { name: 'Write directly on Google' }).getAttribute('href')) === LINK, 'direct link missing');
-    await btn(p, 'Skip').click();
-    await btn(p, mood).first().click(); await btn(p, 'Yes').click();
-    await btn(p, 'Next').click(); await btn(p, 'Write my draft').click();
-    const [tab] = await Promise.all([ctx.waitForEvent('page'), p.getByRole('link', { name: 'Copy and open Google' }).click()]);
-    must(tab.url() === LINK, tab.url());
+    await toDraft(p, LINKED, 'phone', mood);
+    await btn(p, 'Copy and go to Google').click();
+    await p.getByRole('dialog').getByText('Choose your own star rating').waitFor();
     must((await p.evaluate(() => navigator.clipboard.readText())).startsWith('Test draft'), 'not copied before opening');
+    const [tab] = await Promise.all([ctx.waitForEvent('page'), p.getByRole('dialog').getByRole('link', { name: 'Open Google' }).click()]);
+    must(tab.url() === LINK, tab.url());
     await tab.close();
     await p.evaluate(() => sessionStorage.clear());
   }
@@ -169,7 +174,7 @@ test('no Google link: says so, offers no fake link', async (p) => {
 
 test('AI failure keeps the customer’s words and recovers', async (p) => {
   await p.goto(`${FAIL}/review?for=repair`);
-  await btn(p, 'Skip').click(); await btn(p, 'Skip').click();
+  await skipTo(p, '#note');
   await p.locator('#note').fill('Battery changed, phone still heats up');
   await btn(p, 'Write my draft').click();
   await p.getByRole('alert').getByText('The assistant did not answer').waitFor();
@@ -185,6 +190,8 @@ test('AI not set up: writing by hand still works', async (p) => {
   await toDraft(p, NOKEY);
   await p.getByText('The writing assistant is not available right now').waitFor();
   must(await btn(p, 'Copy review').isDisabled(), 'copy enabled with no text');
+  await btn(p, 'Add these to my review').click();
+  must(/Is it working properly now\? Yes/.test(await draft(p).inputValue()), 'answers not added');
   await draft(p).fill('Written by hand');
   must(await btn(p, 'Copy review').isEnabled(), 'copy still disabled');
 });
@@ -201,21 +208,64 @@ test('slow AI: explains, and lets the customer leave', async (p) => {
 
 test('phone Back button walks back with answers kept', async (p) => {
   await p.goto(`${PLAIN}/review`);
+  await btn(p, 'Mixed').click();
   await btn(p, 'Got a repair').click();
   await btn(p, 'Screen').click(); await btn(p, 'Next').click();
-  await p.getByRole('heading', { name: 'How did it go?' }).waitFor();
+  await head(p, 'Is it working properly now?');
   await p.goBack();
-  await p.getByRole('heading', { name: 'What needed fixing?' }).waitFor();
+  await head(p, 'What needed fixing?');
   must((await btn(p, 'Screen').getAttribute('aria-pressed')) === 'true', 'answer lost');
   await btn(p, 'Back').click();
-  await p.getByRole('heading', { name: 'What did you come in for?' }).waitFor();
+  await head(p, 'What did you come in for?');
+  await btn(p, 'Back').click();
+  must((await btn(p, 'Mixed').getAttribute('aria-pressed')) === 'true', 'mood lost');
+  /* Leaving and coming back offers to carry on. */
+  await btn(p, 'Mixed').click(); await head(p, 'What needed fixing?');
+  await p.goto(PLAIN);
+  await p.getByRole('link', { name: 'Continue your review' }).click();
+  await head(p, 'What needed fixing?');
 });
 
-test('coming soon modules, home links, unknown page', async (p) => {
-  await p.goto(PLAIN);
-  must((await p.getByText('Coming soon', { exact: true }).count()) === 7, 'not seven');
+test('pop-up: one question, same path for every answer, easy to close, once per visit', async (p) => {
+  const pop = p.getByRole('dialog', { name: 'How was your visit?' });
+  await p.goto(`${PLAIN}/review`);
+  await p.waitForTimeout(2300);
+  must(!(await pop.count()), 'it covers the review page');
+  for (const [i, mood] of ['Good', 'Mixed', 'Not good'].entries()) {
+    await p.evaluate(() => sessionStorage.clear());
+    await p.goto(PLAIN);
+    await pop.waitFor();
+    if (!i) {
+      const { violations } = await new AxeBuilder({ page: p }).analyze();
+      must(!violations.length, violations.map((v) => `${v.id} ${v.nodes[0].target}`).join('; '));
+      const sizes = await pop.locator('.moods button').evaluateAll((b) => b.map((x) => { const c = getComputedStyle(x); return [Math.round(x.offsetWidth), x.offsetHeight, c.backgroundColor, c.color].join(); }));
+      must(new Set(sizes).size === 1, `answers look different: ${sizes.join(' | ')}`);
+    }
+    await pop.getByRole('button', { name: mood, exact: true }).click();
+    await head(p, 'What did you come in for?');
+    await p.getByText('Step 2 of 7').waitFor();
+    await btn(p, 'Back').click();
+    must((await btn(p, mood).getAttribute('aria-pressed')) === 'true', `${mood} not carried over`);
+  }
+  for (const close of [() => pop.getByRole('button', { name: 'Not now' }).click(), () => p.keyboard.press('Escape'), () => p.mouse.click(190, 60)]) {
+    await p.evaluate(() => sessionStorage.clear());
+    await p.goto(PLAIN);
+    await pop.waitFor(); await p.waitForTimeout(600);
+    await close();
+    await pop.waitFor({ state: 'detached' });
+  }
+  await p.reload(); await p.waitForTimeout(2300);
+  must(!(await pop.count()), 'it asks twice');
+});
+
+test('coming soon modules, every link, unknown page', async (p) => {
+  await p.goto(`${PLAIN}/next`);
+  must((await p.locator('.tape').count()) === 7, 'not seven');
   must(!(await p.locator('.trays a, .trays button').count()), 'a coming soon module is clickable');
-  for (const h of await p.locator('a[href^="/"]').evaluateAll((a) => [...new Set(a.map((x) => x.getAttribute('href')))])) {
+  const hrefs = new Set();
+  for (const from of ['/', '/next', '/shop', '/privacy']) { await p.goto(PLAIN + from); for (const h of await p.locator('a[href^="/"]').evaluateAll((a) => a.map((x) => x.getAttribute('href')))) hrefs.add(h); }
+  must(hrefs.size >= 11, `only ${hrefs.size} links`);
+  for (const h of hrefs) {
     await p.goto(PLAIN + h);
     must(!(await p.getByText('This page does not exist').count()), `dead link ${h}`);
   }
@@ -229,8 +279,10 @@ test('opening scene: skippable, once per visit, never on the review page', async
   await p.goto(PLAIN);
   await p.locator('.intro').getByRole('button', { name: 'Skip' }).click();
   await p.locator('.intro').waitFor({ state: 'detached' });
-  await p.getByRole('link', { name: 'Repairs' }).click();
-  await p.getByRole('heading', { name: 'What needed fixing?' }).waitFor();
+  await p.getByRole('link', { name: 'Got a repair' }).click();
+  await head(p, 'How was your visit?');
+  await btn(p, 'Good').click();
+  await head(p, 'What needed fixing?');
   await p.goto(PLAIN);
   must(!(await p.locator('.intro').count()), 'it plays twice');
 });
@@ -242,20 +294,21 @@ test('motion: the phone opens, and reduced motion shows everything at once', asy
   await p.locator('.intro').waitFor({ state: 'detached' });
   await p.waitForTimeout(1800);
   const opened = await gap();
-  await p.mouse.wheel(0, 900); await p.waitForTimeout(1200);
-  must((await gap()) < opened * 0.5, 'scrolling did not close the phone');
+  await p.locator('.hero-art .stack').click({ position: { x: 90, y: 90 } }); await p.waitForTimeout(1200);
+  must((await gap()) < opened * 0.5, 'a tap did not close the phone');
   const calm = await ctx.newPage();
   await calm.emulateMedia({ reducedMotion: 'reduce' });
   await calm.goto(PLAIN);
+  await calm.locator('.layer').first().waitFor();
   must(!(await calm.evaluate(() => document.getAnimations().length)), 'something still moves');
-  must(await calm.evaluate(() => [...document.querySelectorAll('.tray, .tags li, .layer')].every((e) => getComputedStyle(e).opacity === '1')), 'something is hidden');
+  must(await calm.evaluate(() => [...document.querySelectorAll('.tiles li, .layer')].every((e) => getComputedStyle(e).opacity === '1')), 'something is hidden');
 });
 
 /* Layout: smallest Android, common Android, iPhone, tablet, laptop. Every screen, in all three languages at the narrowest. */
 for (const [name, width, height] of [['android-s', 320, 640], ['android', 360, 800], ['iphone', 393, 852], ['tablet', 820, 1180], ['desktop', 1440, 900]]) {
   test(`layout and accessibility: ${name}`, async (p) => {
     const check = async (screen) => {
-      if (screen.startsWith('home')) for (const tray of await p.locator('.tray').all()) await tray.scrollIntoViewIfNeeded();
+      if (screen.startsWith('next')) for (const tray of await p.locator('.tray').all()) await tray.scrollIntoViewIfNeeded();
       await p.waitForTimeout(1300);
       await p.evaluate(() => scrollTo(0, 0));
       await noSideScroll(p, `${screen} ${width}`);
@@ -269,18 +322,23 @@ for (const [name, width, height] of [['android-s', 320, 640], ['android', 360, 8
       await p.goto(PLAIN);
       await p.locator('.langs').getByRole('button', { name: short }).click();
       await check(`home-${code}`);
+      for (const x of ['next', 'shop', 'privacy']) { await p.goto(`${PLAIN}/${x}`); await check(`${x}-${code}`); }
+      await p.evaluate(() => sessionStorage.removeItem('dmp-review'));
       await p.goto(`${LINKED}/review`);
-      await p.evaluate(() => sessionStorage.clear());
+      await p.evaluate(() => sessionStorage.removeItem('dmp-review'));
       await p.goto(`${LINKED}/review`);
       await p.locator('.langs').getByRole('button', { name: short }).click();
-      await check(`pick-${code}`);
-      await p.locator('.rows button').nth(3).click(); await check(`what-${code}`);
-      await p.locator('.actions .btn').click();
-      await p.locator('.seg button').first().click(); await p.locator('.aspects .bad').nth(2).click(); await check(`how-${code}`);
-      await p.locator('.actions .btn').click(); await check(`words-${code}`);
+      await check(`mood-${code}`);
+      await p.locator('.moods button').nth(1).click(); await p.locator('.tiles').waitFor(); await check(`pick-${code}`);
+      await p.locator('.tiles button').nth(3).click(); await p.locator('.chips').waitFor(); await check(`what-${code}`);
+      await p.locator('.actions .btn').click(); await p.locator('.answers').waitFor(); await check(`outcome-${code}`);
+      await p.locator('.answers button').first().click(); await p.locator('.aspects').waitFor();
+      await p.locator('.aspects .bad').nth(2).click(); await check(`points-${code}`);
+      await p.locator('.actions .btn').click(); await p.locator('#note').waitFor(); await check(`words-${code}`);
       await p.locator('.actions .btn').click(); await p.locator('#review').waitFor(); await check(`draft-${code}`);
+      await p.locator('.actions .btn').click(); await p.getByRole('dialog').waitFor(); await check(`copied-${code}`);
     }
-  }, { viewport: { width, height }, hasTouch: width < 900 });
+  }, { viewport: { width, height }, hasTouch: width < 900, permissions: ['clipboard-read', 'clipboard-write'] });
 }
 
 const worker = async () => { for (let next; (next = queue.shift());) await next(); };

@@ -71,12 +71,19 @@ The missing-criticism check relies on the model reporting what it included, and 
 
 Every customer gets the same Google link whatever they say. Do not offer rewards for reviews or steer unhappy customers elsewhere: Google's policy forbids both.
 
+## Screens
+
+- `/` home, with the review pop-up (`src/features/home/Ask.tsx`): one question, once per visit, never on `/review`. All three answers look the same and lead to the same steps and the same Google link. Keep it that way: Google does not allow steering only happy customers to reviews.
+- `/review` one question per screen: how it was, what for, details, result, what stood out, own words, draft. Steps are listed in `src/features/review/saved.ts`.
+- `/next` the coming-soon modules, `/shop` shop details, `/privacy`.
+- The QR code opens `/review` directly, past the opening scene and the pop-up.
+
 ## Adding the next modules
 
 The seven "Coming soon" cards come from `src/config/modules.ts` and have no logic behind them. To build one:
 
 1. Create `src/features/<name>/` for its screens. Do not import from `features/review`.
-2. Add its route in `src/App.tsx`, and set `href` on its entry in `modules.ts`. Make the card in `Home.tsx` a link when `href` is set.
+2. Add its route in `src/App.tsx`, and set `href` on its entry in `modules.ts`. Make the card in `src/features/pages/Next.tsx` a link when `href` is set.
 3. Put its server code in `api/<name>.ts`.
 
 Suggested order: device list and Find My Fit, then the catalogue (both can start as plain data files), then repair tracking. Repair tracking is the first that needs a database and staff sign-in; the purchase pass, WhatsApp messages (with recorded consent) and loyalty points can then share its customer record.
